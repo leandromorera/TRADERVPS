@@ -40,13 +40,25 @@ class RedisClient:
             await self.client.close()
             logger.info("Disconnected from Redis")
 
+    _NO_TTL = object()  # sentinel — pass as ttl= to persist indefinitely
+
     async def set(self, key: str, value: Any, ttl: Optional[int] = None):
-        """Set a key-value pair with optional TTL."""
+        """Set a key-value pair with optional TTL.
+
+        ttl omitted  → use self.default_ttl (30 s)
+        ttl=<int>    → expire after that many seconds
+        ttl=self._NO_TTL → no expiry (persist until deleted)
+        """
         if not self.client:
             return
         try:
             serialized = json.dumps(value, default=str)
-            await self.client.set(key, serialized, ex=ttl or self.default_ttl)
+            if ttl is self._NO_TTL:
+                await self.client.set(key, serialized)
+            elif ttl is not None:
+                await self.client.set(key, serialized, ex=ttl)
+            else:
+                await self.client.set(key, serialized, ex=self.default_ttl)
         except Exception as e:
             logger.error(f"Redis set error for key '{key}': {e}")
 
@@ -139,8 +151,8 @@ class RedisClient:
         return await self.get("system:state")
 
     async def set_mode(self, mode: str):
-        """Set operation mode in cache."""
-        await self.set("system:mode", mode, ttl=30)
+        """Set operation mode in cache — persists until explicitly changed."""
+        await self.set("system:mode", mode, ttl=self._NO_TTL)
 
     async def get_mode(self) -> Optional[str]:
         """Get cached operation mode."""

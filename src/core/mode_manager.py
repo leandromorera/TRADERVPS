@@ -19,6 +19,7 @@ ALLOWED_TRANSITIONS = {
     OperationMode.DEMO: [
         OperationMode.PAPER_TRADING,
         OperationMode.SEMIAUTOMATIC,
+        OperationMode.AUTOMATIC,
         OperationMode.EMERGENCY,
         OperationMode.PAUSED,
     ],

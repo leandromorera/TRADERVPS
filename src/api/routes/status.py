@@ -56,8 +56,15 @@ async def get_system_status(
     # Get cached system state
     system_state = await redis_client.get_system_state() or {}
 
-    # Get cached mode
-    mode = await redis_client.get_mode() or system_state.get("mode", "demo")
+    # Get cached mode — fall back to in-memory ModeManager if Redis key is missing
+    mode = await redis_client.get_mode()
+    if not mode:
+        from src.api.main import mode_manager as _mm
+        if _mm:
+            mode = _mm.current_mode.value
+            await redis_client.set_mode(mode)  # re-sync expired key
+        else:
+            mode = system_state.get("mode", "demo")
 
     # Get connection status — also check paper connector
     connected = await redis_client.get_connection_status()

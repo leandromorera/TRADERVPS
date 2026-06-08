@@ -52,10 +52,19 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.error(f"Database seeding failed: {e}")
 
-    # Initialize mode manager
-    from src.core.mode_manager import ModeManager
+    # Initialize mode manager — restore last persisted mode from Redis
+    from src.core.mode_manager import ModeManager, OperationMode
     global mode_manager
-    mode_manager = ModeManager()
+    persisted_mode = await redis_client.get_mode()
+    if persisted_mode:
+        try:
+            initial_mode = OperationMode(persisted_mode)
+            logger.info(f"Restoring mode from Redis: {persisted_mode}")
+        except ValueError:
+            initial_mode = OperationMode.DEMO
+    else:
+        initial_mode = OperationMode.DEMO
+    mode_manager = ModeManager(initial_mode=initial_mode)
     # Set mode manager reference for trading routes (FR-015)
     trading_routes.set_mode_manager(mode_manager)
 

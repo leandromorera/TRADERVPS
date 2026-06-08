@@ -213,12 +213,11 @@ async def emergency_stop(
 
     # Step 1: Block new orders by switching to emergency mode (< 1s SLA)
     block_start = time.monotonic()
+    from src.db.redis_client import redis_client as _rc
     if mode_manager_ref:
-        await mode_manager_ref.switch_mode("emergency", triggered_by=current_user.get("sub", "unknown"), reason="Emergency stop triggered")
-    else:
-        # Fallback: set mode in Redis directly
-        from src.db.redis_client import redis_client
-        await redis_client.set_mode("emergency")
+        from src.core.mode_manager import OperationMode
+        await mode_manager_ref.switch_mode(OperationMode.EMERGENCY, user=current_user.get("sub", "unknown"), reason="Emergency stop triggered")
+    await _rc.set_mode("emergency")
 
     block_elapsed_ms = (time.monotonic() - block_start) * 1000
     sla_block_ok = block_elapsed_ms < 1000  # < 1 second
@@ -317,11 +316,20 @@ async def set_mode(
         raise HTTPException(status_code=400, detail=f"Invalid mode. Valid: {valid_modes}")
 
     # Use ModeManager for controlled transitions (FR-013)
+    from src.db.redis_client import redis_client
     if mode_manager_ref:
-        await mode_manager_ref.switch_mode(mode, triggered_by=current_user.get("sub", "unknown"), reason=f"API mode change")
-    else:
-        from src.db.redis_client import redis_client
-        await redis_client.set_mode(mode)
+        from src.core.mode_manager import OperationMode
+        target = OperationMode(mode)
+        if mode_manager_ref.current_mode == target:
+            # Already in this mode — re-persist to Redis (key may have expired) and return 200
+            await redis_client.set_mode(mode)
+            return {"mode": mode, "message": f"Already in {mode} mode"}
+        try:
+            await mode_manager_ref.switch_mode(target, user=current_user.get("sub", "unknown"), reason="API mode change")
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+    # Persist to Redis so status endpoint picks it up
+    await redis_client.set_mode(mode)
 
     log_repo = SystemLogRepository(session)
     await log_repo.log("INFO", "trading", f"Mode changed to '{mode}' via API",
