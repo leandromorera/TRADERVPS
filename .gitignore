@@ -1,0 +1,62 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.egg-info/
+*.egg
+.eggs/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual environment
+venv/
+.venv/
+env/
+
+# Environment & secrets
+.env
+*.env.local
+*.env.production
+
+# Logs
+logs/
+*.log
+
+# Reports (generated)
+reports/
+
+# Database
+*.db
+*.sqlite3
+
+# Wine MT5 (large, not source code)
+/opt/mt5wine/
+
+# Large generated files
+graphify-out/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Docker volumes / data
+postgres_data/
+redis_data/
+
+# Spec/plan docs (internal tooling)
+*.lock
+speckit.implement
+
+# Test coverage
+.coverage
+htmlcov/
