@@ -90,6 +90,18 @@ class Settings(BaseSettings):
     backtest_max_drawdown: float = 20.0
     backtest_timeout_seconds: int = 300
 
+    # Market Data Provider
+    # Options: 'oanda' (real-time, free) | 'twelvedata' (~5s delay, 800 credits/day free) | 'yfinance' (15-min delay)
+    data_provider: str = "yfinance"
+
+    # OANDA v20 API (get free practice account at oanda.com)
+    oanda_api_key: Optional[str] = None
+    oanda_account_id: Optional[str] = None
+    oanda_practice: bool = True  # True = practice account, False = live
+
+    # Twelve Data API (free tier at twelvedata.com — 800 credits/day)
+    twelvedata_api_key: Optional[str] = None
+
     class Config:
         env_file = ".env"
         case_sensitive = False

@@ -104,14 +104,20 @@ class RiskAgent(BaseAgent):
         if not account_balance or account_balance <= 0:
             return result
 
-        # Calculate risk amount
+        # Calculate risk amount using per-symbol contract size
+        # Forex majors: 100,000 units/lot; metals use smaller contracts
+        SYMBOL_CONTRACT_SIZES = {
+            "XAUUSD": 100,    # Gold: 100 troy oz per lot
+            "XAGUSD": 5000,   # Silver: 5000 troy oz per lot
+            "XTIUSD": 1000,   # WTI Oil: 1000 barrels per lot
+        }
         entry = float(signal_result.entry_price)
         sl = float(signal_result.stop_loss)
         lot = float(signal_result.lot_size)
+        contract_size = SYMBOL_CONTRACT_SIZES.get(signal_result.symbol, 100000)
 
-        # Approximate pip value (standard lot = 100,000 units)
         pip_distance = abs(entry - sl)
-        risk_amount = pip_distance * lot * 100000  # rough approximation
+        risk_amount = pip_distance * lot * contract_size
 
         risk_pct = (risk_amount / float(account_balance)) * 100
 

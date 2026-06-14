@@ -15,7 +15,7 @@ from src.agents.analyst import AnalystAgent
 from src.agents.news import NewsAgent
 from src.agents.risk import RiskAgent
 from src.strategies.base import SignalResult
-from src.db.models import Signal, AgentDecision, Trade, Position
+from src.db.models import Signal, AgentDecision, Trade, Position, RiskEvent
 from src.db.repositories import (
     SignalRepository, AgentDecisionRepository, TradeRepository,
     PositionRepository, AccountRepository, SymbolRepository,

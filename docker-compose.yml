@@ -8,7 +8,7 @@ services:
     container_name: trader-api
     restart: unless-stopped
     ports:
-      - "8000:8000"
+      - "8100:8000"
     environment:
       - DATABASE_URL=postgresql+asyncpg://trader:trader_secret_2024@db:5432/trader_db
       - REDIS_URL=redis://:redis_secret_2024@redis:6379/0
@@ -42,7 +42,7 @@ services:
     container_name: trader-dashboard
     restart: unless-stopped
     ports:
-      - "8501:8501"
+      - "8502:8501"
     environment:
       - API_URL=http://api:8000
       - WS_URL=ws://api:8000
@@ -95,7 +95,7 @@ services:
       POSTGRES_PASSWORD: trader_secret_2024
       POSTGRES_DB: trader_db
     ports:
-      - "5432:5432"
+      - "5435:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./db/backups:/backups
@@ -114,7 +114,7 @@ services:
     restart: unless-stopped
     command: redis-server --requirepass redis_secret_2024 --appendonly yes
     ports:
-      - "6379:6379"
+      - "16379:6379"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -153,7 +153,7 @@ services:
     container_name: trader-grafana
     restart: unless-stopped
     ports:
-      - "3000:3000"
+      - "3002:3000"
     environment:
       - GF_SECURITY_ADMIN_PASSWORD=grafana_admin_2024
       - GF_INSTALL_PLUGINS=

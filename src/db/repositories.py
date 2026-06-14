@@ -440,6 +440,20 @@ class NewsEventRepository:
         )
         return result.scalars().all()
 
+    async def find_duplicate(self, currency: str, title: str, event_time) -> Optional[NewsEvent]:
+        """Check if an event with the same currency+title+time already exists."""
+        from datetime import timedelta
+        window = timedelta(minutes=5)
+        result = await self.session.execute(
+            select(NewsEvent).where(
+                NewsEvent.currency == currency,
+                NewsEvent.title == title,
+                NewsEvent.event_time >= event_time - window,
+                NewsEvent.event_time <= event_time + window,
+            ).limit(1)
+        )
+        return result.scalar_one_or_none()
+
     async def get_recent_surprise(self, minutes: int = 60) -> List[NewsEvent]:
         """
         Get unscheduled (surprise) news events within the last N minutes.

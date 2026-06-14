@@ -1,18 +1,20 @@
-"""Paper trading connector — real Forex data via yfinance, simulated execution.
+"""Paper trading connector — real Forex data, simulated execution.
 
 Provides the same interface as MT5Connector so the rest of the system
 works unchanged. Used automatically when MT5 bridge is unavailable.
 
-Data source: yfinance (Yahoo Finance) — free, no API key, real-time delayed ~15 min.
+Data source: configured DataProvider (default: yfinance, 15-min delay;
+             upgrade to OANDA for real-time zero-delay data).
 Execution: virtual positions tracked in memory + DB.
 """
 
 import asyncio
-import time
-import uuid
 import logging
-from datetime import datetime, timezone, timedelta
-from typing import Optional, Dict, Any, List, Tuple, Callable
+from datetime import datetime, timezone
+from typing import Optional, Dict, Any, List, Tuple, Callable, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from src.data.provider import DataProvider
 
 logger = logging.getLogger(__name__)
 
@@ -123,9 +125,9 @@ def _get_ohlcv(symbol: str, timeframe: int, count: int) -> Optional[List[Dict]]:
 
 
 class PaperConnector:
-    """Drop-in replacement for MT5Connector backed by yfinance + paper trades."""
+    """Drop-in replacement for MT5Connector backed by a DataProvider + paper trades."""
 
-    def __init__(self):
+    def __init__(self, data_provider: "Optional[DataProvider]" = None):
         self._connected = False
         self._login_mode = "trading"
         self._running = False
@@ -142,6 +144,8 @@ class PaperConnector:
         # Account state
         self._balance = 100_000.0
         self._equity = 100_000.0
+        # Pluggable data source — None means use legacy yfinance functions directly
+        self._provider: "Optional[DataProvider]" = data_provider
 
     @property
     def is_connected(self) -> bool:
@@ -156,18 +160,16 @@ class PaperConnector:
         return self._auth_failure_blocked
 
     async def initialize(self) -> bool:
-        """Connect to Yahoo Finance data feed."""
-        logger.info("Paper connector: connecting to Yahoo Finance data feed…")
-        loop = asyncio.get_event_loop()
+        """Connect to the data feed (OANDA or yfinance)."""
+        provider_name = self._provider.name if self._provider else "yfinance"
+        logger.info(f"Paper connector: connecting via {provider_name}…")
         try:
-            # Verify we can actually fetch a price
-            tick = await loop.run_in_executor(None, _get_price, "EURUSD")
+            tick = await self.get_tick("EURUSD")
             if tick is None:
-                logger.warning("Paper connector: could not fetch EURUSD price — network issue?")
-                # Still mark connected so the system can run; data will retry
+                logger.warning(f"Paper connector: could not fetch EURUSD price via {provider_name} — network issue?")
             self._connected = True
             self._auth_failure_blocked = False
-            logger.info("Paper connector ready (yfinance / Yahoo Finance)")
+            logger.info(f"Paper connector ready ({provider_name})")
             return True
         except Exception as e:
             logger.error(f"Paper connector init failed: {e}")
@@ -206,22 +208,25 @@ class PaperConnector:
         }
 
     async def get_tick(self, symbol: str) -> Optional[Dict[str, Any]]:
+        if self._provider:
+            return await self._provider.get_tick(symbol)
         loop = asyncio.get_event_loop()
         return await loop.run_in_executor(None, _get_price, symbol)
 
     async def get_rates(
         self, symbol: str, timeframe: int, count: int = 100
     ) -> Optional[List[Dict[str, Any]]]:
+        if self._provider:
+            return await self._provider.get_ohlcv(symbol, timeframe, count)
         loop = asyncio.get_event_loop()
         return await loop.run_in_executor(None, _get_ohlcv, symbol, timeframe, count)
 
     async def get_positions(self) -> List[Dict[str, Any]]:
         """Return current paper positions with updated P&L."""
-        loop = asyncio.get_event_loop()
         result = []
         for ticket, pos in self._positions.items():
             sym = pos["symbol"]
-            tick = await loop.run_in_executor(None, _get_price, sym)
+            tick = await self.get_tick(sym)
             if tick:
                 current = tick["bid"] if pos["type"] == "buy" else tick["ask"]
                 digits = PIP_POSITION.get(sym, 4)
@@ -247,8 +252,7 @@ class PaperConnector:
         comment: str = "PaperTrader",
         magic: int = 123456,
     ) -> Tuple[bool, Optional[int], str]:
-        loop = asyncio.get_event_loop()
-        tick = await loop.run_in_executor(None, _get_price, symbol)
+        tick = await self.get_tick(symbol)
         if not tick:
             return False, None, f"Cannot get price for {symbol}"
 
@@ -288,8 +292,7 @@ class PaperConnector:
         if ticket not in self._positions:
             return False, f"Position #{ticket} not found"
         pos = self._positions.pop(ticket)
-        loop = asyncio.get_event_loop()
-        tick = await loop.run_in_executor(None, _get_price, pos["symbol"])
+        tick = await self.get_tick(pos["symbol"])
         if tick:
             close_price = tick["bid"] if pos["type"] == "buy" else tick["ask"]
             digits = PIP_POSITION.get(pos["symbol"], 4)
@@ -335,17 +338,16 @@ class PaperConnector:
             self._tick_callbacks.remove(callback)
 
     async def start_tick_stream(self, symbols: List[str], interval_ms: float = 5000.0):
-        """Stream ticks — poll yfinance every 5 s (rate-limit friendly)."""
+        """Stream ticks — poll data provider every 5 s (rate-limit friendly)."""
         self._symbols_to_stream = symbols
         self._running = True
 
         async def _loop():
-            loop = asyncio.get_event_loop()
             logger.info(f"Paper tick stream started for {symbols}")
             while self._running and self._connected:
                 for sym in symbols:
                     try:
-                        tick = await loop.run_in_executor(None, _get_price, sym)
+                        tick = await self.get_tick(sym)
                         if tick:
                             for cb in self._tick_callbacks:
                                 try:

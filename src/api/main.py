@@ -1,5 +1,6 @@
 """FastAPI application entry point."""
 
+import asyncio
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Optional
@@ -44,6 +45,16 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.error(f"Redis connection failed: {e}")
 
+    # Create database tables if they don't exist (idempotent)
+    try:
+        from src.db.models import Base
+        from src.db.database import engine
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        logger.info("Database tables ready")
+    except Exception as e:
+        logger.error(f"Database table creation failed: {e}")
+
     # Seed database
     try:
         async with async_session_factory() as session:
@@ -68,6 +79,16 @@ async def lifespan(app: FastAPI):
     # Set mode manager reference for trading routes (FR-015)
     trading_routes.set_mode_manager(mode_manager)
 
+    # Build market data provider — OANDA / Twelve Data (real-time) or yfinance (15-min delay)
+    from src.data.factory import build_provider, AUDIT_SYMBOLS, AUDIT_TIMEFRAMES
+    from src.data.provider import audit_data_freshness
+    data_provider = build_provider()
+
+    # Validate credentials for providers that support it
+    inner = getattr(data_provider, "_inner", None)
+    if inner and hasattr(inner, "validate_credentials"):
+        asyncio.create_task(inner.validate_credentials())
+
     # Initialize MT5 service — use PaperConnector if bridge unreachable
     from src.mt5.connector import MT5Connector
     from src.mt5.paper_connector import PaperConnector
@@ -77,8 +98,8 @@ async def lifespan(app: FastAPI):
     # Check if the mt5 module is the real thing or a stub
     _is_stub = type(_mt5).__name__ == "_StubMT5"
     if _is_stub:
-        logger.info("MT5 bridge unreachable — starting in Paper Trading mode (yfinance data feed)")
-        connector = PaperConnector()
+        logger.info(f"MT5 bridge unreachable — starting in Paper Trading mode ({data_provider.name})")
+        connector = PaperConnector(data_provider=data_provider)
     else:
         connector = MT5Connector()
 
@@ -87,7 +108,6 @@ async def lifespan(app: FastAPI):
     trading_routes.set_mt5_service(mt5_service)
 
     # Start MT5 connection in background
-    import asyncio
     asyncio.create_task(_start_mt5_background())
 
     # Initialize system state provider
@@ -117,6 +137,31 @@ async def lifespan(app: FastAPI):
         check_interval=5.0,
     )
     asyncio.create_task(trailing_stop_mgr.start())
+
+    # Run data freshness audit in background — surfaces delay issues early in logs
+    async def _audit_data():
+        try:
+            await audit_data_freshness(data_provider, AUDIT_SYMBOLS, AUDIT_TIMEFRAMES)
+        except Exception as e:
+            logger.warning(f"Data freshness audit failed: {e}")
+    asyncio.create_task(_audit_data())
+
+    # Start the trading engine — the core signal-scan loop that drives strategy execution
+    from src.core.trading_engine import TradingEngine
+    trading_engine = TradingEngine(
+        mt5_service=mt5_service,
+        pipeline=pipeline,
+        session_factory=async_session_factory,
+        mode_manager=mode_manager,
+    )
+    asyncio.create_task(trading_engine.start(interval=60))
+    logger.info("Trading engine started (60s scan interval)")
+
+    # Start the economic calendar scraper — populates news_events table every 4h
+    from src.core.news_scraper import CalendarScheduler
+    calendar_scheduler = CalendarScheduler(interval_hours=4)
+    asyncio.create_task(calendar_scheduler.start())
+    logger.info("Calendar scheduler started (4h interval)")
 
     yield
 

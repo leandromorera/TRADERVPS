@@ -96,13 +96,22 @@ class BaseStrategy(ABC):
             if current_spread > Decimal(str(filters["max_spread"])):
                 return False
 
-        # Time filter
+        # Time filter — accepts list [start_hour, end_hour] or dict {"start": "HH:MM", "end": "HH:MM"}
         now = datetime.now(timezone.utc)
-        if filters.get("trading_hours"):
+        trading_hours = filters.get("trading_hours")
+        if trading_hours:
             hour = now.hour
-            trade_hours = filters["trading_hours"]
-            if not (trade_hours[0] <= hour < trade_hours[1]):
-                return False
+            if isinstance(trading_hours, dict):
+                start_h = int(str(trading_hours.get("start", "0:00")).split(":")[0])
+                end_h = int(str(trading_hours.get("end", "23:00")).split(":")[0])
+            else:
+                start_h, end_h = int(trading_hours[0]), int(trading_hours[1])
+            if end_h < start_h:  # overnight window e.g. 22:00–06:00
+                if not (hour >= start_h or hour < end_h):
+                    return False
+            else:
+                if not (start_h <= hour < end_h):
+                    return False
 
         return True
 
